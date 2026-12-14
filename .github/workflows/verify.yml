@@ -1,8 +1,14 @@
 name: Verify iOS-reloaded
 on:
-  push:
   pull_request:
+  # All four long-lived branches require PRs. Avoid a second run on branch pushes.
+  push:
+    tags: ['**']
   workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -41,7 +47,7 @@ jobs:
           fi
           echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
           echo "available=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.select.outputs.available == 'true'
         with:
           persist-credentials: false
