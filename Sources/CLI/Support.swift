@@ -60,10 +60,11 @@ func locked<T>(_ file: URL, wait: Bool = true, _ operation: () throws -> T) thro
 @discardableResult
 func run(
   _ args: [String], extra: [String: String] = [:], log: URL? = nil,
-  stdoutOnly: Bool = false, directory: URL? = nil, environment: [String: String]? = nil
+  stdoutOnly: Bool = false, directory: URL? = nil, environment env: [String: String] = env
 ) throws -> String {
   guard let command = args.first else { throw Problem("Missing build command.") }
   let p = Process()
+  if let directory { p.currentDirectoryURL = directory }
   let pipe = Pipe()
   p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   p.arguments = args
@@ -71,8 +72,7 @@ func run(
   p.standardOutput = pipe
   // Xcode and wrapper warnings must not corrupt JSON or version output.
   p.standardError = stdoutOnly ? FileHandle.standardError : pipe
-  if let directory { p.currentDirectoryURL = directory }
-  p.environment = (environment ?? env).merging(extra) { _, new in new }
+  p.environment = env.merging(extra) { _, new in new }
   try p.run()
   let data = pipe.fileHandleForReading.readDataToEndOfFile()
   p.waitUntilExit()
