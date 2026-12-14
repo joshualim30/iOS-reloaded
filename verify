@@ -1,0 +1,36 @@
+#!/bin/bash
+# Run without booting a Simulator or modifying a project.
+set -euo pipefail
+cd "$(dirname "$0")"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+./dev test
+Tests/Runtime/run.sh
+Loader/build.sh "$PWD/.build/Loader.dylib"
+codesign --verify --strict .build/Loader.dylib
+compile() {
+    Fixtures/compile.sh "$scratch/$1" "$1" >"$scratch/$1.log" 2>&1 || { tail -30 "$scratch/$1.log"; return 1; }
+}
+compile hot
+xcrun nm -gU "$scratch/hot/Demo.app/Demo" >"$scratch/symbols"
+grep ' _ios_reloaded_hot_marker$' "$scratch/symbols"
+probe() {
+    local file=Fixtures/Demo/App/$1.swift
+    sed "s/Hello, $2/Reloaded $2/" "$file" >"$scratch/Edit.swift"
+    .build/debug/ios-reloaded probe Demo "$file" "$scratch/Edit.swift" "$scratch/hot.log" "$scratch/$1.dylib"
+    codesign --verify --strict "$scratch/$1.dylib"
+    xcrun nm -u "$scratch/$1.dylib" | awk '/_\$s4Demo/ {print $NF}' >"$scratch/references"
+    test -s "$scratch/references"
+    while read -r sym; do grep -Fq " $sym" "$scratch/symbols" || { echo "Missing symbol $sym"; return 1; }; done <"$scratch/references"
+}
+probe ScoreView SwiftUI
+probe UIKitScreen UIKit
+compile normal
+Fixtures/guard.sh "$scratch/normal/Demo.app" "$scratch/normal.log"
+compile release
+Fixtures/guard.sh "$scratch/release/Demo.app" "$scratch/release.log"
+if Fixtures/guard.sh "$scratch/hot/Demo.app" "$scratch/release.log" >/dev/null 2>&1; then
+    echo 'Guard failed to detect a hot executable.' >&2
+    exit 1
+fi
+echo "Host runtime, simulator patch compilation and isolation checks passed."

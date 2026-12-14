@@ -1,0 +1,78 @@
+name: Verify iOS-reloaded
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - name: Select Xcode for this job only
+        id: select
+        shell: bash
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANNEL" == stable ]]; then
+            developer="$(xcode-select -p)"
+            if [[ "$developer" =~ [Bb]eta ]]; then
+              echo "::error::The runner default is a beta. Select a stable Xcode."
+              exit 1
+            fi
+          else
+            app=$(find /Applications -maxdepth 1 -iname 'Xcode*beta*.app' | sort -V | tail -1)
+            if [[ -z "$app" ]]; then
+              echo "::warning::No Xcode beta on this runner. Beta verification skipped."
+              echo "No Xcode beta installed. Beta verification skipped." >> "$GITHUB_STEP_SUMMARY"
+              if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+              exit 0
+            fi
+            developer="$app/Contents/Developer"
+          fi
+          echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.select.outputs.available == 'true'
+        with:
+          persist-credentials: false
+      - name: Run compiler, runtime and isolation tests
+        if: steps.select.outputs.available == 'true'
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          ./verify
+      - name: Test standalone installation
+        if: steps.select.outputs.available == 'true'
+        run: |
+          prefix="$RUNNER_TEMP/test installation"
+          ./install.sh "$prefix"
+          cd "$RUNNER_TEMP"
+          "$prefix/bin/ios-reloaded" help
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          ln -s "$prefix/bin/ios-reloaded" reload
+          ./reload init "$(uuidgen)"
+          test "$(plutil -extract loader raw -o - reload.json)" = "$(cd "$prefix" && pwd -P)/share/ios-reloaded/Loader.dylib"
+          cmp "$prefix/share/ios-reloaded/ReloadHook.swift" "$GITHUB_WORKSPACE/Integration/ReloadHook.swift"
+          ruby -c "$GITHUB_WORKSPACE/Distribution/ios-reloaded.rb.in"
+      - name: Check unsigned Release archive for hot-reload artifacts
+        if: steps.select.outputs.available == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun xcodebuild -project Fixtures/Demo/Demo.xcodeproj -scheme Demo \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Demo.xcarchive" CODE_SIGNING_ALLOWED=NO archive \
+            2>&1 | tee "$RUNNER_TEMP/release.log"
+          Fixtures/guard.sh "$RUNNER_TEMP/Demo.xcarchive" "$RUNNER_TEMP/release.log"

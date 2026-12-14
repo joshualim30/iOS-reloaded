@@ -1,0 +1,37 @@
+# SwiftPM, Xcode and macOS
+.build/
+.swiftpm/
+build/
+DerivedData/
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.xcresult/
+*.dSYM/
+*.dylib
+*.app/
+*.ipa
+
+# Local reload settings, sessions and test artifacts
+.ios-reloaded/
+reload.json
+outputs/
+work/
+*.log
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+Secrets.xcconfig
+*.local.xcconfig
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile

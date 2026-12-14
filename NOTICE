@@ -1,0 +1,5 @@
+iOS-reloaded
+Copyright 2026 iOS-reloaded contributors
+
+The implementation uses SwiftSyntax and SwiftParser provided by the active
+Swift toolchain. This source distribution does not bundle those libraries.
