@@ -9,8 +9,6 @@ final class CompatibilityTests: XCTestCase {
       swift: "swift-driver version: 1.168.6 Apple Swift version 6.4 (build)\nTarget: arm64")
     XCTAssertTrue(toolchain.tested)
     XCTAssertTrue(toolchain.compatible)
-    XCTAssertTrue(toolchain.enabled)
-    XCTAssertEqual(toolchain.guidance, "")
   }
 
   func testCompatibleFamilyIsDistinctFromLocalValidation() {
@@ -22,8 +20,6 @@ final class CompatibilityTests: XCTestCase {
         xcode: "Xcode \(xcode)", swift: "Apple Swift version \(swift) (build)")
       XCTAssertFalse(toolchain.tested)
       XCTAssertTrue(toolchain.compatible)
-      XCTAssertTrue(toolchain.enabled)
-      XCTAssertTrue(toolchain.guidance.contains("./verify"))
     }
   }
 
@@ -40,6 +36,52 @@ final class CompatibilityTests: XCTestCase {
     }
     XCTAssertFalse(
       Compatibility(xcode: "Xcode 27.1", swift: "Swift version 6.4 (build)").compatible)
+  }
+
+  func testProbeKeyUsesBuildVersionAndCompiler() {
+    let a = ToolchainProbe.key(
+      xcode: "Xcode 27.2\nBuild version 27B52", swift: "Apple Swift version 6.4.2 (build)")
+    let b = ToolchainProbe.key(
+      xcode: "Xcode 27.2\nBuild version 27B53", swift: "Apple Swift version 6.4.2 (build)")
+    let c = ToolchainProbe.key(
+      xcode: "Xcode 27.2\nBuild version 27B52", swift: "Apple Swift version 6.4.3 (build)")
+    XCTAssertNotEqual(a, b)
+    XCTAssertNotEqual(a, c)
+    XCTAssertEqual(
+      a,
+      ToolchainProbe.key(
+        xcode: "Xcode 27.2\nBuild version 27B52", swift: "Apple Swift version 6.4.2 (build)"))
+  }
+
+  func testCachedResultIsReusedAndFailureReportsDiagnostics() throws {
+    let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: cache) }
+    try FileManager.default.createDirectory(
+      at: cache, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let xcode = "Xcode 99.0\nBuild version 99A1"
+    let swift = "Apple Swift version 9.9 (build)"
+    let key = ToolchainProbe.key(xcode: xcode, swift: swift)
+    let saved = ToolchainProbe(
+      key: key, passed: false, stage: "load", diagnostics: "error: symbol not found",
+      date: Date(timeIntervalSince1970: 0))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(saved).write(to: cache.appendingPathComponent(key + ".json"))
+    let toolchain = Compatibility(xcode: xcode, swift: swift)
+    XCTAssertEqual(try toolchain.probe(cache: cache), saved)
+    XCTAssertFalse(toolchain.compatible)
+    if Compatibility.forced { return }
+    XCTAssertThrowsError(try toolchain.requireEnabled(cache: cache)) { error in
+      let message = error.localizedDescription
+      XCTAssertTrue(message.contains("load step"), message)
+      XCTAssertTrue(message.contains("error: symbol not found"), message)
+      XCTAssertTrue(message.contains("IOS_RELOADED_ALLOW_UNTESTED=1"), message)
+    }
+  }
+
+  func testProbePassesWithSelectedToolchain() throws {
+    let result = ToolchainProbe.execute(key: "test")
+    XCTAssertTrue(result.passed, "\(result.stage ?? "") \(result.diagnostics ?? "")")
   }
 
   func testDiagnosticsSurviveVerboseBuildLogs() {

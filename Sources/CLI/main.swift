@@ -17,15 +17,25 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       let toolchain = try Compatibility.current()
       let sdk = try run(["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"])
       let available = (try? sim(["list", "devices", "booted"])) != nil
-      return [
-        "ok": available && toolchain.enabled && !disabled(),
+      // Doctor always reruns the probe, so it also refreshes a stale cached result.
+      let probe = Compatibility.forced ? nil : try toolchain.probe(refresh: true)
+      var result: ResultMap = [
+        "ok": available && (Compatibility.forced || probe?.passed == true) && !disabled(),
         "xcode": toolchain.xcode, "compiler": toolchain.swift,
         "testedToolchain": toolchain.tested,
         "compatibleToolchain": toolchain.compatible,
-        "guidance": toolchain.guidance, "sdk": sdk,
+        "forcedToolchain": Compatibility.forced,
+        "guidance": toolchain.guidance(probe), "sdk": sdk,
         "simulatorService": available,
         "disabled": disabled(),
       ]
+      if let probe {
+        var entry: ResultMap = ["passed": probe.passed]
+        if let stage = probe.stage { entry["stage"] = stage }
+        if let diagnostics = probe.diagnostics { entry["diagnostics"] = diagnostics }
+        result["capabilityProbe"] = entry
+      }
+      return result
     }
     if operation == "discover" { return try XcodeApp.discover() }
     guard !disabled() || ["stop", "release", "status", "logs"].contains(operation) else {
@@ -115,11 +125,11 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       }
       if operation == "probe" {
         let cfg = try Config.read()
-        guard let session, try session.fingerprint == cfg.fingerprint,
-          try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
-        else {
-          throw Problem("Start a compatible hot session first.")
+        guard let session, try session.fingerprint == cfg.fingerprint else {
+          throw Problem("Start a hot session first.")
         }
+        try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder)
+          .requireEnabled()
         return try cfg.apply(session, dryRun: true)
       }
       guard let action = SimulatorLease.Action(rawValue: operation) else {
@@ -144,9 +154,8 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       var result: ResultMap
       do {
         result = try lease.perform(action, agent: agent) {
-          guard
-            try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
-          else { throw Problem(Compatibility.guidance) }
+          try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder)
+            .requireEnabled()
           if action == .apply {
             guard let session else { throw Problem("No session. Run start or acquire first.") }
             return try cfg.apply(session)
