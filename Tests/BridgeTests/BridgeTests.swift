@@ -5,10 +5,12 @@ final class BridgeTests: XCTestCase {
     typealias Object = [String: Any]
     private var connection = Connection()
     private var actions = [String]()
+    private var lastArguments = [String:String]()
 
     private func send(_ line: String) -> Data? {
-        connection.receive(Data(line.utf8)) { action, _ in
+        connection.receive(Data(line.utf8)) { action, arguments in
             self.actions.append(action)
+            self.lastArguments = arguments
             return ["ok": action != "apply", "details": "one\ntwo"]
         }
     }
@@ -29,11 +31,29 @@ final class BridgeTests: XCTestCase {
         XCTAssertNil(send(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
         let listing = try response(#"{"jsonrpc":"2.0","method":"tools/list","id":"list"}"#)
         let tools = try XCTUnwrap(listing["tools"] as? [Object])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["hot_apply", "hot_status", "hot_logs", "hot_acquire", "hot_release", "hot_doctor", "hot_discover", "hot_setup", "hot_init", "hot_start", "hot_stop", "hot_probe"])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, [
+            "hot_apply", "hot_status", "hot_logs", "hot_acquire", "hot_release", "hot_doctor", "hot_discover",
+            "hot_setup", "hot_init", "hot_start", "hot_stop", "hot_probe",
+            "hot_channel", "hot_subscribe", "hot_check_update", "hot_update"
+        ])
         for tool in tools {
             let name = try XCTUnwrap(tool["name"] as? String)
             let flags = try XCTUnwrap(tool["annotations"] as? Object)
-            XCTAssertEqual(flags["readOnlyHint"] as? Bool, ["hot_status", "hot_logs", "hot_doctor"].contains(name))
+            XCTAssertEqual(flags["readOnlyHint"] as? Bool,
+                           ["hot_status", "hot_logs", "hot_doctor", "hot_channel", "hot_check_update"].contains(name))
+            guard ["hot_channel", "hot_subscribe", "hot_check_update", "hot_update"].contains(name) else { continue }
+            XCTAssertEqual(flags["openWorldHint"] as? Bool, ["hot_check_update", "hot_update"].contains(name))
+            if name == "hot_update" { XCTAssertEqual(flags["destructiveHint"] as? Bool, true) }
+            let schema = try XCTUnwrap(tool["inputSchema"] as? Object)
+            let properties = try XCTUnwrap(schema["properties"] as? [String:Object])
+            let required = name == "hot_subscribe" ? ["channel"] : []
+            XCTAssertEqual(schema["required"] as? [String], required)
+            XCTAssertEqual(properties.keys.sorted(), required)
+            XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+            if name == "hot_subscribe" {
+                XCTAssertEqual(properties["channel"]?["type"] as? String, "string")
+                XCTAssertEqual(properties["channel"]?["enum"] as? [String], ["release", "beta", "dev"])
+            }
         }
         let result = try response(apply)
         XCTAssertEqual(result["isError"] as? Bool, true)
@@ -42,6 +62,60 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(status["isError"] as? Bool, false)
         _ = try response(apply.replacingOccurrences(of: "hot_apply", with: "hot_logs"))
         XCTAssertEqual(actions, ["apply", "status", "logs"])
+    }
+
+    private func call(_ action: String, _ arguments: Any? = nil, modern: Bool = false, key: String = "result") throws -> Object {
+        var params: Object = ["name": "hot_" + action]
+        params["arguments"] = arguments
+        if modern {
+            params["_meta"] = [
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": Object(),
+                "io.modelcontextprotocol/clientInfo": ["name": "demo", "version": "1"]
+            ] as Object
+        }
+        let request: Object = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params]
+        let data = try JSONSerialization.data(withJSONObject: request)
+        return try response(String(decoding: data, as: UTF8.self), key)
+    }
+
+    func testUpdateDispatchOnModernAndLegacyConnections() throws {
+        for modern in [true, false] {
+            if !modern { _ = try response(initialize) }
+            actions.removeAll()
+            for action in ["channel", "check_update", "update"] {
+                let result = try call(action, modern: modern)
+                XCTAssertEqual(result["isError"] as? Bool, false)
+                XCTAssertEqual(result["resultType"] as? String, modern ? "complete" : nil)
+                XCTAssertTrue(lastArguments.isEmpty)
+            }
+            for value in ["release", "beta", "dev"] {
+                let arguments = ["channel": value]
+                XCTAssertEqual(try call("subscribe", arguments, modern: modern)["isError"] as? Bool, false)
+                XCTAssertEqual(lastArguments, arguments)
+            }
+            XCTAssertEqual(actions, ["channel", "check_update", "update", "subscribe", "subscribe", "subscribe"])
+        }
+    }
+
+    func testInvalidUpdateArgumentsNeverDispatch() throws {
+        _ = try response(initialize)
+        XCTAssertEqual(try call("subscribe")["isError"] as? Bool, true)
+        XCTAssertEqual(try call("subscribe", ["dev"], key: "error")["code"] as? Int, -32602)
+        let invalid: [Object] = [
+            [:], ["branch": "dev"], ["channel": "beta", "extra": "yes"],
+            ["channel": 1], ["channel": NSNull()], ["channel": ""]
+        ]
+        for arguments in invalid {
+            XCTAssertEqual(try call("subscribe", arguments)["isError"] as? Bool, true)
+        }
+        for value in ["production", "staging", "development", "Beta", "dev ", "other"] {
+            XCTAssertEqual(try call("subscribe", ["channel": value])["isError"] as? Bool, true)
+        }
+        for action in ["channel", "check_update", "update"] {
+            XCTAssertEqual(try call(action, ["channel": "dev"])["isError"] as? Bool, true)
+        }
+        XCTAssertTrue(actions.isEmpty)
     }
 
     func testSelectionOnly() throws {

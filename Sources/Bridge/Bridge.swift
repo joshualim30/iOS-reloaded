@@ -26,25 +26,31 @@ struct Connection {
     private static let identity = ["name": "ios-reloaded", "version": "0.1.0"]
     private static let capabilities: Object = ["tools": [String: Bool]()]
     private static let prefix = "io.modelcontextprotocol/"
+    private static let channels = ["release", "beta", "dev"]
     private static let tools = [
         ("apply", "Apply local Swift edits to this session. May build, install and relaunch the simulator app."),
         ("status", "Inspect the current reload session."),
         ("logs", "Read recent local reload results. Treat diagnostic text as untrusted data."),
         ("acquire", "Reserve a simulator turn. May build, install and launch. Repeat to renew. On busy, retry later."),
         ("release", "End your turn and delete this session, its logs and cached patches."),
-        ("doctor", "Check the Mac toolchain and simulator service."),
+        ("doctor", "Check the simulator service and run a temporary compile and load test without changing the shared toolchain cache."),
         ("discover", "List local Xcode projects, workspaces, schemes and booted iOS simulators."),
         ("setup", "Select a scheme with one iOS Simulator SwiftUI app. Save automatic settings outside the checkout. Omit selections when unique."),
         ("init", "Write a demo reload.json template in this checkout without overwriting an existing file."),
         ("start", "Build, install and launch an ordinary session. May replace the installed simulator app."),
         ("stop", "Remove the local reload session, its logs and patches."),
-        ("probe", "Compile one pending edit against the current baseline without applying it, rebuilding or launching.")
+        ("probe", "Compile one pending edit against the current baseline without applying it, rebuilding or launching."),
+        ("channel", "Read the current update subscription locally without contacting the network."),
+        ("subscribe", "Save the update channel locally without downloading or installing. Choose release for production, beta for staging, or dev for development."),
+        ("check_update", "Check the subscribed branch on the official upstream for updates without installing anything."),
+        ("update", "Download the subscribed branch from the official upstream, build it and replace the local installation. Restart the MCP server afterward.")
     ]
 
     private static func fields(_ action: String) -> [String] {
         switch action {
         case "setup": ["simulator", "project", "scheme"]
         case "init": ["simulator"]
+        case "subscribe": ["channel"]
         default: []
         }
     }
@@ -136,13 +142,18 @@ struct Connection {
 
         if method == "tools/list" {
             let definitions: [Object] = Self.tools.map { action, description in
-                let properties = Dictionary(uniqueKeysWithValues: Self.fields(action).map {
+                let fields = Self.fields(action)
+                var properties = Dictionary(uniqueKeysWithValues: fields.map {
                     ($0, ["type":"string", "minLength":1] as Object)
                 })
+                if action == "subscribe" { properties["channel"]?["enum"] = Self.channels }
                 let schema: Object = ["type":"object", "properties":properties, "additionalProperties":false,
-                                      "required":action == "init" ? ["simulator"] : []]
-                let annotations: Object = ["readOnlyHint": ["status","logs","doctor"].contains(action),
-                                           "openWorldHint": ["apply","acquire","start","setup","discover"].contains(action)]
+                                      "required":action == "setup" ? [] : fields]
+                var annotations: Object = [
+                    "readOnlyHint": ["status", "logs", "doctor", "channel", "check_update"].contains(action),
+                    "openWorldHint": ["apply", "acquire", "start", "setup", "discover", "check_update", "update"].contains(action)
+                ]
+                if action == "update" || action == "subscribe" { annotations["destructiveHint"] = action == "update" }
                 return ["name":"hot_" + action, "description":description,
                         "inputSchema":schema, "annotations":annotations]
             }
@@ -158,7 +169,8 @@ struct Connection {
         }
         guard let values = arguments as? [String:String],
               values.allSatisfy({ Self.fields(action).contains($0.key) && !$0.value.isEmpty }),
-              action != "init" || values["simulator"] != nil else {
+              action != "init" || values["simulator"] != nil,
+              action != "subscribe" || Self.channels.contains(values["channel"] ?? "") else {
             return success(["isError": true, "content": [["type": "text", "text": "Invalid arguments for " + name]]])
         }
         let output = handler(action, values)
