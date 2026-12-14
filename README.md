@@ -1,6 +1,6 @@
 # iOS-reloaded
 
-A local Swift hot-reload tool for **iOS Simulator, Debug only**. Edit a method or computed property in a running app, apply the change, and let the app decide what to redraw. CLI and MCP use the same session. Experimental, built against Xcode 27.1.
+A local Swift hot-reload tool for **iOS Simulator, Debug only**. Edit a method or computed property in a running app, apply the change, and let the app decide what to redraw. CLI and MCP use the same session. Experimental. Accepts Xcode 27.x with Apple Swift 6.4.x. See the [tested combinations](VALIDATION.md).
 
 [Install locally](Distribution/Installation.md) · [Simulator checks](Fixtures/README.md) · [Validation results](VALIDATION.md)
 
@@ -8,7 +8,7 @@ A local Swift hot-reload tool for **iOS Simulator, Debug only**. Edit a method o
 
 SwiftPM builds one **Mac command-line tool**. Run it directly, or let an MCP client launch the same executable with `mcp` over stdio. The Mac compiles and signs patches. In the **Debug simulator app**, a separately built loader verifies the patches, loads them and posts a notification. Automatic mode supplies SwiftUI observation through temporary compiler inputs. Manual mode uses a source hook. There is no package dependency in the app, network listener or background service.
 
-For regular use, [install the CLI locally](Distribution/Installation.md). The commands below use a development build from the checkout.
+For regular use, [install the CLI locally](Distribution/Installation.md). For source builds, use `./dev build` and `./dev test`. The `./dev` wrapper sets `SWIFT_EXEC` using `xcrun -f swiftc` so SwiftSyntax comes from the selected Xcode. Direct SwiftPM invocations without that variable assume `/Applications/Xcode.app`.
 
 ## Automatic SwiftUI setup
 
@@ -26,9 +26,15 @@ ios-reloaded stop
 
 Discovery searches up to four folders deep for projects and workspaces, skips common dependency and build directories, and asks Xcode for schemes. Setup chooses a unique project, scheme and booted iOS simulator. Resolve ambiguity with `ios-reloaded setup UDID 'relative/path/App.xcodeproj' Scheme`. Review the bundle and simulator before starting. Xcode can run project scripts and generate its own metadata.
 
-Automatic mode is experimental. It supports a standalone single-target SwiftUI app project with one @main App, no package dependencies, iOS 17+, Debug, DEBUG and -Onone. Use [manual integration](#connect-an-app) for workspaces, test or extension targets, packages, UIKit callbacks or custom build settings. An existing reload.json selects manual mode.
+Automatic mode accepts an `.xcodeproj` containing either `project.pbxproj` or `project.xcproj`. Select a scheme with one iOS Simulator app, iOS 17+, Debug, `DEBUG` and `-Onone`. The app needs one supported SwiftUI `@main` App and at least one supported View. Use [manual integration](#connect-an-app) for workspaces, UIKit callbacks or unsupported builds. An existing `reload.json` selects manual mode.
 
-For the hot build only, SwiftSyntax inserts an observation read in supported top-level, non-generic SwiftUI structs with a simple `var body: some View` getter. A compiler filesystem overlay supplies generated copies and a refresh signal to Xcode. The originals, project and DerivedData location stay in place. The signal is shared, so a patch can refresh multiple participating views. SwiftUI identity changes can reset child state. The snapshot covers Swift files under the source root, the project file and explicit Info.plist. It does not track all resources or generated inputs. Use a normal Xcode build for final verification.
+For **multiple targets or Swift packages**, the first start can run an extra ordinary scheme build to get the selected app’s Swift file list. Xcode resolves the hot flags for that app only. Other targets can have their own entry points. The scheme still builds dependencies and uses the project's signing settings. Setup reports the target, module, product path, bundle ID and simulator. Stop and repeat setup after upgrading from a previous CLI.
+
+If the project requires a build wrapper, set `IOS_RELOADED_XCODEBUILD` to its absolute executable path **before discovery and setup**, including in the MCP server environment. For example, `export IOS_RELOADED_XCODEBUILD="/absolute/path/to/build-wrapper"`. Setup remembers this path. Run from the checkout root. The wrapper must use the same Xcode as the CLI and forward arguments for `-version`, `-list -json`, `-showBuildSettings -json` and scheme builds. Send diagnostics to stderr and leave SwiftDriver commands visible. Automatic mode keeps the existing DerivedData location. Resolve packages using the project’s usual workflow first.
+
+For the hot build only, SwiftSyntax inserts an observation read in supported top-level, non-generic SwiftUI structs with a simple `var body: some View` getter. A compiler filesystem overlay supplies generated copies and a refresh signal to Xcode. The originals, project and DerivedData location stay in place. The signal is shared, so a patch can refresh multiple participating views. SwiftUI identity changes can reset child state. The snapshot covers Swift files under the source root, the detected project file, explicit Info.plist and existing `Packages/` folders under the source or checkout root. Other external dependencies, resources and generated files may go unnoticed. Use `start` after changing those, or add explicit watches in manual mode. Use a normal Xcode build for final verification.
+
+On large apps, keep supported body edits in one app file per patch. A watched package change, edits in multiple files or a new type or stored property can require a full scheme build, install and relaunch. Run `probe` first to check for `wouldRebuild` without losing state.
 
 ## Try the demo
 
@@ -42,7 +48,7 @@ xcrun simctl list devices booted
 .build/debug/ios-reloaded start
 ```
 
-The first command builds the CLI and injected loader, runs the unit and macOS runtime tests, verifies simulator SwiftUI and UIKit patches, and checks isolation on direct compiler builds. It doesn't boot a simulator. The start command invokes the fixture's Xcode wrapper, installs the demo and waits for the injected loader.
+`./verify` builds the CLI, injected loader and Demo, runs XCTest and macOS runtime checks, compiles SwiftUI and UIKit patches, and checks ordinary Debug and Release isolation. It took about 35 seconds on one Apple Silicon Mac. It doesn't boot a simulator. The start command invokes the fixture's Xcode wrapper, installs the demo and waits for the injected loader.
 
 1. Tap **Add one** twice on the SwiftUI tab.
 2. Change **Hello, SwiftUI** in `Fixtures/Demo/App/ScoreView.swift`. Save and run `.build/debug/ios-reloaded apply`.
@@ -64,7 +70,7 @@ Use `doctor` for toolchain and simulator service access, `status` for the sessio
 
 ## Toolchain checks
 
-The CLI checks Xcode and Swift on start and apply. The tested version pair is Xcode 27.1 and Apple Swift 6.4. On other versions, normal builds remain available. To evaluate a new toolchain, rebuild the tool and loader with that Xcode, run `./verify`, then set `IOS_RELOADED_ALLOW_UNTESTED=1` for the test session only. This override does not bypass the off switch or hot marker. SwiftSyntax must load before the CLI can run, so rebuild from source if switching Xcode breaks startup.
+The CLI accepts Xcode 27.x with Apple Swift 6.4 or 6.4.x on start, probe and apply. `doctor` distinguishes version compatibility from the locally tested pair of Xcode 27.1 and Swift 6.4. Rebuild the tool and loader and run `./verify` when changing Xcode. To evaluate a version outside this family, set `IOS_RELOADED_ALLOW_UNTESTED=1` for the test session only after verification. This override does not bypass the off switch or hot marker. SwiftSyntax must load before the CLI can run, so rebuild from source if switching Xcode breaks startup.
 
 ## MCP
 

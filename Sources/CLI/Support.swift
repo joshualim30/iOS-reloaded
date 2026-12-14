@@ -58,7 +58,10 @@ func locked<T>(_ file: URL, wait: Bool = true, _ operation: () throws -> T) thro
   return try operation()
 }
 @discardableResult
-func run(_ args: [String], extra: [String: String] = [:], log: URL? = nil) throws -> String {
+func run(
+  _ args: [String], extra: [String: String] = [:], log: URL? = nil,
+  stdoutOnly: Bool = false
+) throws -> String {
   guard let command = args.first else { throw Problem("Missing build command.") }
   let p = Process()
   let pipe = Pipe()
@@ -66,7 +69,8 @@ func run(_ args: [String], extra: [String: String] = [:], log: URL? = nil) throw
   p.arguments = args
   p.standardInput = FileHandle.nullDevice
   p.standardOutput = pipe
-  p.standardError = pipe
+  // Xcode and wrapper warnings must not corrupt JSON or version output.
+  p.standardError = stdoutOnly ? FileHandle.standardError : pipe
   p.environment = env.merging(extra) { _, new in new }
   try p.run()
   let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -120,7 +124,8 @@ struct Config: Codable {
         if file.pathExtension == "swift" && watch?.contains(name) != true {
           files[file.path] = try String(contentsOf: file, encoding: .utf8)
         } else if watch?.contains(name) == true {
-          files[file.path] = hex(SHA256.hash(data: try Data(contentsOf: file)))
+          files[file.path] = hex(
+            SHA256.hash(data: try Data(contentsOf: file, options: .mappedIfSafe)))
         }
       }
       if isDir.boolValue {
@@ -137,8 +142,10 @@ struct Config: Codable {
         else { throw Problem("Cannot enumerate \(name)") }
         for case let f as URL in walker {
           if automatic != nil
-            && ["build", "DerivedData", "Pods", "Carthage", "node_modules", "SourcePackages"]
+            && (["build", "DerivedData", "Pods", "Carthage", "node_modules", "SourcePackages"]
               .contains(f.lastPathComponent)
+              || (f.lastPathComponent == "Packages" && sources.contains(name)
+                && watch?.contains(f.resolvingSymlinksInPath().path) == true))
           {
             walker.skipDescendants()
           } else if try f.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {

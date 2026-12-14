@@ -20,7 +20,7 @@ The installer builds the host CLI in Release mode and signs the Simulator loader
 - `share/ios-reloaded/ReloadHook.swift` is the optional source to copy into the app.
 - `share/ios-reloaded/LICENSE` and `share/ios-reloaded/NOTICE` accompany the tool.
 
-For a standalone SwiftUI app, boot the intended simulator and run `ios-reloaded setup` in a trusted checkout. Verify the reported bundle and simulator, then run `ios-reloaded start`. See [automatic setup](../README.md#automatic-swiftui-setup) for limitations. No hook file or project edits are required for this mode.
+For a SwiftUI project with a scheme that selects one iOS Simulator app, boot the intended simulator and run `ios-reloaded setup` in a trusted checkout. Verify the reported bundle and simulator, then run `ios-reloaded start`. See [automatic setup](../README.md#automatic-swiftui-setup) for limitations. No hook file or project edits are required for this mode.
 
 For manual integration in your app's worktree, run `ios-reloaded init YOUR_SIMULATOR_UDID`. The generated file is an example for the demo. Replace its target, paths and build command as described in [Connect an app](../README.md#connect-an-app). The installed CLI sets the absolute loader path and prints the hook location automatically. Development binaries default to `.build/Loader.dylib`. Existing configurations are never overwritten. If you move an installation, stop sessions first and update the loader path in each configuration.
 

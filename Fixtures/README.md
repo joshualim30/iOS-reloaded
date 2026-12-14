@@ -37,6 +37,14 @@ For an Xcode archive, pass the `.xcarchive` directory and its Release log instea
 
 Run `./verify`, then `Tests/Simulator/run.sh YOUR_SIMULATOR_UDID` with a dedicated, booted simulator and no other session on it. This installs and terminates the demo. It uses a disposable copy of the fixture and the default Xcode DerivedData location. The test exercises a second start, CLI and MCP edits, a revert, UIKit, syntax and compiler failures, process termination, replay, structural rebuild and a disabled inbox. The last case intentionally waits for the acknowledgement timeout. It checks transport and process identity. Use the manual steps above to inspect the screen.
 
+## Automatic setup tests
+
+Use one dedicated simulator and run the scripts sequentially after `./verify`. Each accepts a UDID and an optional absolute CLI path.
+
+- `Tests/Simulator/automatic.sh` checks standalone setup, MCP and changed build paths.
+- `Tests/Simulator/xcproj.sh` requires iOS 18+ and checks a JSON project, separate app entry points, a custom product name and project-file changes.
+- `Tests/Simulator/scoped.sh` uses a pass-through build wrapper, a second app and a local Swift package. It checks compiler flags, repeated starts, same-process patches, package rebuilds and subsequent patches.
+
 ## Two agents on one simulator
 
 After `./verify`, run `Tests/Simulator/turns.sh YOUR_SIMULATOR_UDID` on a dedicated, booted simulator with no active session. To test an installation, set `IOS_RELOADED_CLI` to the absolute path of its executable. The installed variant has to locate its own loader.

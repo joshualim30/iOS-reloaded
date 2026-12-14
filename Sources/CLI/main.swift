@@ -21,7 +21,8 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
         "ok": available && toolchain.enabled && !disabled(),
         "xcode": toolchain.xcode, "compiler": toolchain.swift,
         "testedToolchain": toolchain.tested,
-        "guidance": toolchain.tested ? "" : Compatibility.guidance, "sdk": sdk,
+        "compatibleToolchain": toolchain.compatible,
+        "guidance": toolchain.guidance, "sdk": sdk,
         "simulatorService": available,
         "disabled": disabled(),
       ]
@@ -61,12 +62,16 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       guard !fm.fileExists(atPath: automaticHome.appendingPathComponent("session.json").path) else {
         throw Problem("Stop the automatic session before writing a manual configuration.")
       }
+      let demo = "Fixtures/Demo/Demo.xcodeproj"
+      let projectFile =
+        fm.fileExists(atPath: demo)
+        ? try XcodeApp.projectFile(demo) : demo + "/project.pbxproj"
       let config = Config(
         module: "Demo", bundle: "dev.iosreloaded.Demo", simulator: simulator,
         loader: installed ?? ".build/Loader.dylib", sources: ["Fixtures/Demo/App"],
         build: ["./Fixtures/build.sh", "hot"], route: nil,
         watch: [
-          "Integration/ReloadHook.swift", "Fixtures/Demo/Demo.xcodeproj/project.pbxproj",
+          "Integration/ReloadHook.swift", projectFile,
           "Fixtures/Demo/Info.plist",
         ])
       let encoder = JSONEncoder()
@@ -111,7 +116,7 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       if operation == "probe" {
         let cfg = try Config.read()
         guard let session, try session.fingerprint == cfg.fingerprint,
-          try Compatibility.current().enabled
+          try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
         else {
           throw Problem("Start a compatible hot session first.")
         }
@@ -139,7 +144,9 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       var result: ResultMap
       do {
         result = try lease.perform(action, agent: agent) {
-          guard try Compatibility.current().enabled else { throw Problem(Compatibility.guidance) }
+          guard
+            try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
+          else { throw Problem(Compatibility.guidance) }
           if action == .apply {
             guard let session else { throw Problem("No session. Run start or acquire first.") }
             return try cfg.apply(session)

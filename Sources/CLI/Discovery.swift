@@ -14,17 +14,32 @@ let automaticFile = automaticHome.appendingPathComponent("setup.json")
 
 struct XcodeApp: Codable {
   let project, scheme, product: String
+  var target, wrapper: String?
+
+  // Preserve the wrapper chosen by setup across CLI and MCP processes.
+  static var builder: String? { env["IOS_RELOADED_XCODEBUILD"] }
+  static func tool(_ wrapper: String?) throws -> [String] {
+    guard let wrapper else { return ["/usr/bin/xcrun", "xcodebuild"] }
+    guard wrapper.hasPrefix("/"), fm.isExecutableFile(atPath: wrapper) else {
+      throw Problem("IOS_RELOADED_XCODEBUILD must be an absolute path to an executable.")
+    }
+    return [wrapper]
+  }
+
   static let listOptions = ["-disableAutomaticPackageResolution", "-skipPackageUpdates"]
-  static func command(_ project: String) -> [String] {
-    [
-      "/usr/bin/xcrun", "xcodebuild", project.hasSuffix(".xcworkspace") ? "-workspace" : "-project",
+  static func command(_ project: String, wrapper: String? = builder) throws -> [String] {
+    try tool(wrapper) + [
+      project.hasSuffix(".xcworkspace") ? "-workspace" : "-project",
       project,
     ] + listOptions
   }
-  static func arguments(_ project: String, _ scheme: String, _ simulator: String) -> [String] {
-    command(project) + [
+  static func arguments(
+    _ project: String, _ scheme: String, _ simulator: String,
+    wrapper: String? = builder
+  ) throws -> [String] {
+    try command(project, wrapper: wrapper) + [
       "-configuration", "Debug", "-scheme", scheme, "-destination",
-      "platform=iOS Simulator,id=" + simulator,
+      "platform=iOS Simulator,id=" + simulator, "ONLY_ACTIVE_ARCH=YES",
     ]
   }
 
@@ -55,7 +70,7 @@ struct XcodeApp: Codable {
   }
 
   static func schemes(_ project: String) throws -> [String] {
-    let text = try run(command(project) + ["-list", "-json"])
+    let text = try run(command(project) + ["-list", "-json"], stdoutOnly: true)
     let result = try JSONDecoder().decode([String: Listing].self, from: Data(text.utf8))
     return (result["project"] ?? result["workspace"])?.schemes ?? []
   }
@@ -87,41 +102,24 @@ struct XcodeApp: Codable {
     throw Problem("Choose one \(kind) from discover. Available: \(choices.joined(separator: ", "))")
   }
 
-  // Global command-line build flags are appropriate only for a standalone
-  // app. Reject dependency graphs before applying implicit-dynamic to them.
-  static func validateProject(_ project: String) throws {
-    guard project.hasSuffix(".xcodeproj") else { throw Problem("Use a wrapper for workspaces.") }
-    let json = try run([
-      "/usr/bin/plutil", "-convert", "json", "-o", "-", project + "/project.pbxproj",
-    ])
-    guard let doc = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? ResultMap,
-      let objects = doc["objects"] as? [String: ResultMap],
-      objects.values.filter({ ($0["isa"] as? String) == "PBXNativeTarget" }).count == 1,
-      objects.values.allSatisfy({ object in
-        let isa = object["isa"] as? String ?? ""
-        return !isa.contains("Package")
-          && ![
-            "PBXTargetDependency", "PBXAggregateTarget", "PBXLegacyTarget", "PBXContainerItemProxy",
-          ].contains(isa)
-      })
-    else {
-      throw Problem("Use a target-scoped build wrapper for multiple targets or dependencies.")
-    }
+  static func settings(_ arguments: [String]) throws -> [String: String] {
+    let text = try run(arguments + ["-showBuildSettings", "-json"], stdoutOnly: true)
+    return try appSettings(Data(text.utf8))
   }
 
-  static func settings(_ arguments: [String]) throws -> [String: String] {
-    let text = try run(arguments + ["-showBuildSettings", "-json"])
+  static func appSettings(_ data: Data) throws -> [String: String] {
     struct Target: Decodable { let buildSettings: [String: String] }
-    let targets = try JSONDecoder().decode([Target].self, from: Data(text.utf8))
-    guard targets.count == 1, let s = targets.first?.buildSettings,
-      s["PRODUCT_TYPE"] == "com.apple.product-type.application",
-      s["PLATFORM_NAME"] == "iphonesimulator", s["CONFIGURATION"] == "Debug",
+    let apps = try JSONDecoder().decode([Target].self, from: data).map(\.buildSettings).filter {
+      $0["PRODUCT_TYPE"] == "com.apple.product-type.application"
+        && $0["PLATFORM_NAME"] == "iphonesimulator"
+    }
+    guard apps.count == 1, let s = apps.first, s["CONFIGURATION"] == "Debug",
       s["SWIFT_OPTIMIZATION_LEVEL"] == "-Onone",
       s["SWIFT_ACTIVE_COMPILATION_CONDITIONS"]?.split(separator: " ").contains("DEBUG") == true,
       let deployment = s["IPHONEOS_DEPLOYMENT_TARGET"], (Double(deployment) ?? 0) >= 17
     else {
       throw Problem(
-        "Automatic setup requires a standalone SwiftUI app, iOS 17+, Debug, DEBUG and -Onone.")
+        "Select a scheme with one iOS Simulator app, iOS 17+, Debug, DEBUG and -Onone.")
     }
     return s
   }
@@ -136,14 +134,16 @@ struct XcodeApp: Codable {
         throw Problem("Stop the existing session before setup.")
       }
       let project = try select(options["project"], containers(), "project")
-      try validateProject(project)
+      let scoped = try requiresScope(project)
       let scheme = try select(options["scheme"], schemes(project), "scheme")
       let id = try select(
         options["simulator"]?.uppercased(), devices().compactMap { $0["udid"] },
         "booted iOS simulator")
       let s = try settings(arguments(project, scheme, id))
-      guard let module = s["PRODUCT_MODULE_NAME"], let bundle = s["PRODUCT_BUNDLE_IDENTIFIER"],
-        let rawRoot = s["SRCROOT"], let dir = s["TARGET_BUILD_DIR"], let app = s["FULL_PRODUCT_NAME"],
+      guard let target = s["TARGET_NAME"], !target.isEmpty,
+        let module = s["PRODUCT_MODULE_NAME"], let bundle = s["PRODUCT_BUNDLE_IDENTIFIER"],
+        let rawRoot = s["SRCROOT"], let dir = s["TARGET_BUILD_DIR"],
+        let app = s["FULL_PRODUCT_NAME"],
         app.hasSuffix(".app")
       else {
         throw Problem("Missing Xcode app product settings.")
@@ -153,8 +153,19 @@ struct XcodeApp: Codable {
       guard src == checkout || src.hasPrefix(checkout + "/") else {
         throw Problem("The Xcode source root must be inside this checkout.")
       }
-      let auto = Self(project: project, scheme: scheme, product: dir + "/" + app)
-      var watch = [project + "/project.pbxproj"]
+      let auto = Self(
+        project: project, scheme: scheme, product: dir + "/" + app,
+        target: target, wrapper: builder)
+      var watch = [try projectFile(project)]
+      for base in Set([src, checkout]).sorted() {
+        let packages = base + "/Packages"
+        guard src != packages, !src.hasPrefix(packages + "/") else { continue }
+        if (try? fm.attributesOfItem(atPath: packages)[.type] as? FileAttributeType)
+          == .typeDirectory
+        {
+          watch.append(packages)
+        }
+      }
       if let info = s["INFOPLIST_FILE"], !info.isEmpty {
         watch.append(
           URL(fileURLWithPath: info, relativeTo: URL(fileURLWithPath: src, isDirectory: true)).path)
@@ -165,7 +176,8 @@ struct XcodeApp: Codable {
       try JSONEncoder().encode(cfg).write(to: automaticFile, options: .atomic)
       return [
         "ok": true, "project": project, "scheme": scheme, "bundle": bundle, "module": module,
-        "simulator": id, "loader": loader, "mode": "automatic",
+        "simulator": id, "loader": loader, "mode": "automatic", "target": target,
+        "product": auto.product, "requiresSourceList": scoped,
       ]
     }
   }

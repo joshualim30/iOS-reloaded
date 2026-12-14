@@ -3,7 +3,9 @@ name: ios-reloaded
 description: Apply and verify SwiftUI or UIKit edits with iOS-reloaded in a configured Debug simulator worktree, including shared simulator turns across agents.
 ---
 
-Run from the trusted app checkout. Use hot_discover and hot_setup for a standalone SwiftUI app, or inspect the existing manual reload.json and wrapper. Confirm the bundle and simulator UUID before launch. Use hot_probe for a compile check without loading or rebuilding. Use the same UUID for any separately authorized UI tools. Acquiring or applying may run the wrapper and replace the installed app.
+From the tool checkout, `./install.sh "$HOME/.local/ios-reloaded"` installs the CLI at `$HOME/.local/ios-reloaded/bin/ios-reloaded`. Register a stdio MCP server in the client with that expanded absolute path as the command, `["mcp"]` as its arguments and the trusted app checkout root as its working directory. If a build wrapper is required, set `IOS_RELOADED_XCODEBUILD` to its absolute path in the server environment before discovery. Restart the server and check `hot_doctor` and `hot_status`.
+
+Run from the trusted app checkout. Use hot_discover and hot_setup for a scheme with one iOS Simulator SwiftUI app, or inspect the existing manual reload.json and wrapper. Confirm the bundle and simulator UUID before launch. Use hot_probe for a compile check without loading or rebuilding. Use the same UUID for any separately authorized UI tools. Acquiring or applying may run the wrapper and replace the installed app.
 
 - Use one stdio MCP process per agent and checkout. For CLI turns set `IOS_RELOADED_AGENT` to a unique value and reuse it across commands for that turn. CLI verbs drop the `hot_` prefix.
 - Check `hot_status`. For an ordinary `session` use `hot_apply` only if sharing that session is intended. For independent work use a separate checkout. Apply includes all watched edits on disk, regardless of author.

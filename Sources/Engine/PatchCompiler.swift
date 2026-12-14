@@ -3,6 +3,17 @@ import Foundation
 /// Compile one generated extension against the module of the *installed* hot build.
 /// Only replay semantic options. Never execute a command read from the build log.
 public enum PatchCompiler {
+    /// Xcode escapes spaces in SwiftFileList entries, including paths under SRCROOT.
+    public static func sourcePaths(in list: URL) throws -> Set<String> {
+        let text = try String(contentsOf: list, encoding: .utf8)
+        return Set(text.split(whereSeparator: \.isNewline).compactMap { line in
+            let paths = SwiftJob.words(line)
+            guard paths.count == 1, let path = paths.first, path.hasPrefix("/"),
+                  path.hasSuffix(".swift") else { return nil }
+            return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        })
+    }
+
     public struct Failure: LocalizedError, CustomStringConvertible {
         public enum Stage: String { case recovery, compilation, signing }
         public let stage: Stage

@@ -34,7 +34,7 @@ struct Connection {
         ("release", "End your turn and delete this session, its logs and cached patches."),
         ("doctor", "Check the Mac toolchain and simulator service."),
         ("discover", "List local Xcode projects, workspaces, schemes and booted iOS simulators."),
-        ("setup", "Select a discovered standalone SwiftUI app. Save automatic settings outside the checkout. Omit selections when unique."),
+        ("setup", "Select a scheme with one iOS Simulator SwiftUI app. Save automatic settings outside the checkout. Omit selections when unique."),
         ("init", "Write a demo reload.json template in this checkout without overwriting an existing file."),
         ("start", "Build, install and launch an ordinary session. May replace the installed simulator app."),
         ("stop", "Remove the local reload session, its logs and patches."),

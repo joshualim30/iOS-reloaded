@@ -1,5 +1,20 @@
 # Local validation
 
+## 14 December 2026 · Xcode project formats and mixed schemes
+
+On Xcode 27.1 (27A9269) and Apple Swift 6.4, `./verify` passed 37 XCTest cases, macOS runtime tests, simulator patch compilation and ordinary Debug and Release isolation checks. The local install contained five files. The new tests used a dedicated iOS 27.0 iPhone 17 simulator.
+
+- A JSON `project.xcproj` with two synchronized source folders and two app entry points patched the selected app in place. The product was `Test Debug.app` and the module was `Test`. Changing the project file returned `wouldRebuild`.
+- In a separate JSON project run with the installed CLI and a wrapper, two taps set a SwiftUI counter to 2. The simulator accessibility tree showed “Before”, “After” and “Before” across the edit and revert. The PID stayed the same and the counter remained at 2. Patch acknowledgements took 1,018 ms and 988 ms.
+- A legacy project with a second app and a linked local Swift package ran through a pass-through wrapper from the checkout root. The app kept `DEBUG`. Only the selected app's compiler jobs had hot flags. Two starts were patchable. A view edit and revert kept the same PID. A package edit and revert each rebuilt, and a subsequent view edit patched the new process. Source and project hashes matched after the test.
+- A separate variant built the sibling app for the watchOS simulator without hot flags. This tested compilation as a dependency. It did not test embedding, pairing, a watch launch, remote binary packages or sign-in.
+
+All five simulator scripts passed. The three automatic setup scripts and shared-turn test used the installed CLI. The transport and recovery test used the development build.
+
+### Xcode 27.2 (27B52) and Apple Swift 6.4.2
+
+An external run of `./verify` on the original `33d4900` checkout reportedly passed in about 35 seconds. The updated version parser accepts this pair in unit tests. The new implementation still needs a build, installation and simulator trial on that toolchain.
+
 ## 14 December 2026 · Swift 6 simulator trial
 
 On Xcode 27.1 with Swift 6.4 and an iOS 27.0 iPhone 17 simulator, a disposable SwiftUI demo in Swift 6 mode with MainActor default isolation ran for 6 hours and 24 minutes. All 77 headline edits and the final revert patched the original process. The simulator accessibility tree showed each expected headline and the counter stayed at 2. Median acknowledgement was 984 ms, excluding rendering. This was a single-target demo.
