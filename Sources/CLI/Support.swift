@@ -60,10 +60,11 @@ func locked<T>(_ file: URL, wait: Bool = true, _ operation: () throws -> T) thro
 @discardableResult
 func run(
   _ args: [String], extra: [String: String] = [:], log: URL? = nil,
-  stdoutOnly: Bool = false
+  stdoutOnly: Bool = false, directory: URL? = nil, environment env: [String: String] = env
 ) throws -> String {
   guard let command = args.first else { throw Problem("Missing build command.") }
   let p = Process()
+  if let directory { p.currentDirectoryURL = directory }
   let pipe = Pipe()
   p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   p.arguments = args

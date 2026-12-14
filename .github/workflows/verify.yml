@@ -57,6 +57,8 @@ jobs:
         run: |
           prefix="$RUNNER_TEMP/test installation"
           ./install.sh "$prefix"
+          printf '%s\n' "$GITHUB_SHA" | cmp - "$prefix/share/ios-reloaded/REVISION"
+          Tests/Updates/run.sh "$prefix/bin/ios-reloaded"
           cd "$RUNNER_TEMP"
           "$prefix/bin/ios-reloaded" help
           mkdir "$RUNNER_TEMP/consumer"
