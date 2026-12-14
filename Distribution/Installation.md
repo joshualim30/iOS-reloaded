@@ -55,7 +55,9 @@ Fixtures/guard.sh "$out/Demo.xcarchive" "$out/release.log"
 
 Record the compiler and SDK versions. Review tracked files and staged changes for local paths, credentials, session snapshots, generated apps and logs. Include LICENSE and NOTICE in every source archive. This project uses toolchain libraries in place. Keep Xcode and its libraries out of distribution artifacts.
 
-The [workflow](../.github/workflows/verify.yml) uses the runner's default Xcode for stable and looks for an Xcode beta by application name. It runs compiler tests, macOS runtime tests, Release archive isolation checks and a local installation smoke test. Pushes and pull requests report a warning when no beta is installed. A manual dispatch fails in that case so a release reviewer can distinguish missing coverage. Check the logged versions. Neither job boots a simulator, publishes packages or proves live redraw.
+The [workflow](../.github/workflows/verify.yml) runs on pull requests, tag pushes and manual dispatches. A new commit to a PR cancels its superseded run. Branch pushes skip CI because changes to the four protected branches already require a passing PR check.
+
+The stable job uses the runner's default Xcode. The beta job looks for an Xcode beta by application name. Each runs compiler tests, macOS runtime tests, Release archive isolation checks and a local installation smoke test. Tag pushes and pull requests report a warning and skip beta testing when no beta is installed. A manual dispatch fails in that case so a release reviewer can distinguish missing coverage. Check the logged versions. Neither job boots a simulator, publishes packages or proves live redraw.
 
 ## Future Homebrew tap
 

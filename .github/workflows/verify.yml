@@ -1,8 +1,14 @@
 name: Verify iOS-reloaded
 on:
-  push:
   pull_request:
+  # All four long-lived branches require PRs. Avoid a second run on branch pushes.
+  push:
+    tags: ['**']
   workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
