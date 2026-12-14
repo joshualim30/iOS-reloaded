@@ -89,7 +89,13 @@ Use `doctor` for toolchain and simulator service access, `status` for the sessio
 
 ## Toolchain checks
 
-The CLI accepts Xcode 27.x with Apple Swift 6.4 or 6.4.x on start, probe and apply. `doctor` distinguishes version compatibility from the locally tested pair of Xcode 27.1 and Swift 6.4. Rebuild the tool and loader and run `./verify` when changing Xcode. To evaluate a version outside this family, set `IOS_RELOADED_ALLOW_UNTESTED=1` for the test session only after verification. This override does not bypass the off switch or hot marker. SwiftSyntax must load before the CLI can run, so rebuild from source if switching Xcode breaks startup.
+Hot reload is enabled by a capability probe, not by matching version numbers. On first use with a toolchain, start, probe and apply run a small probe with the selected Xcode. It generates a patch for a sample type with the same transformer a session uses. It compiles the sample with the hot compiler flags and the patch against it for the iOS Simulator, then signs and verifies the patch. It then builds the same sample as a macOS process with the same compiler, loads the signed patch into it and checks that the replacement runs. The probe takes a few seconds and needs no simulator.
+
+Successful checks are cached in the private directory `~/.ios-reloaded/toolchains`, keyed by Xcode's build version and the compiler version from `swiftc --version`. If a check fails, the command reports the failed step and diagnostics. The next attempt retries automatically.
+
+Run `ios-reloaded doctor` to refresh the shared result. A failed refresh clears the previous pass. MCP's `hot_doctor` runs the same check in temporary storage and leaves the cache untouched. Both skip the probe when hot reload is disabled or the toolchain override is set. Inspect `capabilityProbe` for the result, including the `simulator` stage if the SDK is missing. `testedToolchain` and `compatibleToolchain` describe the validated version pair and expected version family for information only.
+
+To force hot reload without the probe, set `IOS_RELOADED_ALLOW_UNTESTED=1` for the session only. This override does not bypass the off switch or hot marker. The probe covers the compiler, linker, signing and Swift runtime. It does not cover a full Xcode build, the simulator loader or a running app, so rebuild the tool and loader and run `./verify` when changing Xcode. SwiftSyntax must load before the CLI can run, so rebuild from source if switching Xcode breaks startup.
 
 ## MCP
 
