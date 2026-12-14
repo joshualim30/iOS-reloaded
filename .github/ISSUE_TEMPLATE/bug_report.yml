@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem with iOS-reloaded.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** For a suspected vulnerability, [report it privately](https://github.com/joshualim30/iOS-reloaded/security/advisories/new) and see the [security policy](https://github.com/joshualim30/iOS-reloaded/security/policy).
+
+        Remove credentials, signing material, app and simulator identifiers, private source code and local paths from text, logs and screenshots.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Xcode version and build, simulator model and iOS version, and whether you used the CLI or MCP. Add the iOS-reloaded revision if known.
+      placeholder: Xcode 27.1 (27A9269), iPhone 17 simulator, iOS 27.0, CLI
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the bundled Demo or a minimal example if possible. Include the commands or MCP tools you ran.
+      placeholder: |
+        1. Start a Debug session with the Demo.
+        2. Change a string in ScoreView.
+        3. Run ios-reloaded apply.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted error or output
+      description: Share only the relevant lines. Check for sensitive details before posting.
+      render: text

@@ -15,6 +15,12 @@ All five simulator scripts passed. The three automatic setup scripts and shared-
 
 An external run of `./verify` on the original `33d4900` checkout reportedly passed in about 35 seconds. The updated version parser accepts this pair in unit tests. The new implementation still needs a build, installation and simulator trial on that toolchain.
 
+## 14 December 2026 · Toolchain capability probe
+
+On Xcode 27.2 (27B52) with Apple Swift 6.4.2, the capability probe passed in about 3 seconds through `doctor`, and the cached result was reused by later commands. Unit tests cover the cache key, reuse of a cached result, the failure message and a live probe with the selected toolchain. A probe failure was not reproduced on a real toolchain.
+
+On Xcode 27.1 (27A9269) with Apple Swift 6.4, all 45 tests passed after the cache and diagnostic fixes. With verbose Xcode diagnostics enabled, `doctor` passed. A file size limit forced the host compilation to fail in a second checkout. The MCP check left the first checkout's cached pass unchanged. A failed CLI refresh cleared it, and a normal retry succeeded. Unit tests simulated a missing SDK and checked rejection of a non-private cache directory and a symlinked record.
+
 ## 14 December 2026 · Swift 6 simulator trial
 
 On Xcode 27.1 with Swift 6.4 and an iOS 27.0 iPhone 17 simulator, a disposable SwiftUI demo in Swift 6 mode with MainActor default isolation ran for 6 hours and 24 minutes. All 77 headline edits and the final revert patched the original process. The simulator accessibility tree showed each expected headline and the counter stayed at 2. Median acknowledgement was 984 ms, excluding rendering. This was a single-target demo.

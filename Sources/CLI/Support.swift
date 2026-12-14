@@ -60,17 +60,26 @@ func locked<T>(_ file: URL, wait: Bool = true, _ operation: () throws -> T) thro
 @discardableResult
 func run(
   _ args: [String], extra: [String: String] = [:], log: URL? = nil,
-  stdoutOnly: Bool = false
+  stdoutOnly: Bool = false, directory: URL? = nil, environment env: [String: String] = env
 ) throws -> String {
   guard let command = args.first else { throw Problem("Missing build command.") }
   let p = Process()
+  if let directory { p.currentDirectoryURL = directory }
   let pipe = Pipe()
   p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   p.arguments = args
   p.standardInput = FileHandle.nullDevice
   p.standardOutput = pipe
-  // Xcode and wrapper warnings must not corrupt JSON or version output.
-  p.standardError = stdoutOnly ? FileHandle.standardError : pipe
+  // Keep warnings out of parsed values but include diagnostics on failure.
+  // A second undrained pipe can deadlock verbose compilers.
+  let errors = stdoutOnly ? tmpfile() : nil
+  defer { if let errors { fclose(errors) } }
+  if stdoutOnly {
+    guard let errors else { throw Problem("Cannot capture command diagnostics.") }
+    p.standardError = FileHandle(fileDescriptor: fileno(errors), closeOnDealloc: false)
+  } else {
+    p.standardError = pipe
+  }
   p.environment = env.merging(extra) { _, new in new }
   try p.run()
   let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -78,7 +87,13 @@ func run(
   if let log { try data.write(to: log, options: .atomic) }
   let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
   guard p.terminationStatus == 0 else {
-    throw Problem("\(command) failed. \(diagnosticSummary(text))")
+    var diagnostics = text
+    if let errors {
+      rewind(errors)
+      let handle = FileHandle(fileDescriptor: fileno(errors), closeOnDealloc: false)
+      diagnostics += "\n" + String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+    }
+    throw Problem("\(command) failed. \(diagnosticSummary(diagnostics))")
   }
   return text
 }

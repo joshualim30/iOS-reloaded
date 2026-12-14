@@ -4,6 +4,7 @@ import Foundation
 umask(0o077)
 let args = Array(CommandLine.arguments.dropFirst())
 let command = args.first ?? "help"
+let serverRevision = command == "mcp" ? UpdateInstall.runningPrefix.flatMap(UpdateInstall.revision) : nil
 
 // Each stdio process has an identity. A CLI caller opts in explicitly.
 let agent =
@@ -13,19 +14,18 @@ let agent =
 func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
   let start = Date()
   func execute() throws -> ResultMap {
+    if let serverRevision, serverRevision != UpdateInstall.runningPrefix.flatMap(UpdateInstall.revision) {
+      throw Problem("Restart the MCP server to use the updated CLI.")
+    }
+    if ["channel", "subscribe", "check_update", "update"].contains(operation) {
+      return try Updates().execute(operation, channel: options["channel"])
+    }
     if operation == "doctor" {
       let toolchain = try Compatibility.current()
-      let sdk = try run(["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"])
       let available = (try? sim(["list", "devices", "booted"])) != nil
-      return [
-        "ok": available && toolchain.enabled && !disabled(),
-        "xcode": toolchain.xcode, "compiler": toolchain.swift,
-        "testedToolchain": toolchain.tested,
-        "compatibleToolchain": toolchain.compatible,
-        "guidance": toolchain.guidance, "sdk": sdk,
-        "simulatorService": available,
-        "disabled": disabled(),
-      ]
+      return try toolchain.doctor(
+        simulatorService: available, disabled: disabled(),
+        cache: command == "mcp" ? nil : ToolchainProbe.cacheDirectory)
     }
     if operation == "discover" { return try XcodeApp.discover() }
     guard !disabled() || ["stop", "release", "status", "logs"].contains(operation) else {
@@ -115,11 +115,11 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       }
       if operation == "probe" {
         let cfg = try Config.read()
-        guard let session, try session.fingerprint == cfg.fingerprint,
-          try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
-        else {
-          throw Problem("Start a compatible hot session first.")
+        guard let session, try session.fingerprint == cfg.fingerprint else {
+          throw Problem("Start a hot session first.")
         }
+        try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder)
+          .requireEnabled()
         return try cfg.apply(session, dryRun: true)
       }
       guard let action = SimulatorLease.Action(rawValue: operation) else {
@@ -144,9 +144,8 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
       var result: ResultMap
       do {
         result = try lease.perform(action, agent: agent) {
-          guard
-            try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder).enabled
-          else { throw Problem(Compatibility.guidance) }
+          try Compatibility.current(builder: cfg.automatic?.wrapper ?? XcodeApp.builder)
+            .requireEnabled()
           if action == .apply {
             guard let session else { throw Problem("No session. Run start or acquire first.") }
             return try cfg.apply(session)
@@ -182,6 +181,10 @@ case "help", "--help", "-h":
     """
     ios-reloaded • iOS Simulator hot reload
       doctor                            Check local toolchain and CoreSimulator
+      channel                           Show update channel and installed revision
+      subscribe release|beta|dev        Select production, staging or development
+      update --check                    Check the subscribed branch without installing
+      update                            Build and install from the subscribed branch
       discover                          List projects, schemes and booted iOS simulators
       setup [UDID [PROJECT [SCHEME]]]   Automatic SwiftUI hot build configuration
       init SIMULATOR_UDID               Write example reload.json (never overwrite)
@@ -192,14 +195,19 @@ case "help", "--help", "-h":
       probe MODULE ORIGINAL EDITED LOG OUTPUT
     """)
 default:
-  let keys =
-    command == "setup"
-    ? ["simulator", "project", "scheme"] : (command == "init" ? ["simulator"] : [])
-  if args.count - 1 > keys.count && command != "probe" {
+  let operation = args == ["update", "--check"] ? "check_update" : command
+  let keys: [String] = switch operation {
+  case "setup": ["simulator", "project", "scheme"]
+  case "init": ["simulator"]
+  case "subscribe": ["channel"]
+  default: []
+  }
+  let values = args.dropFirst(operation == "check_update" && command == "update" ? 2 : 1)
+  if values.count > keys.count && command != "probe" {
     print(#"{"ok":false,"reason":"Unexpected arguments. See help."}"#)
     exit(1)
   }
-  let result = dispatch(command, Dictionary(uniqueKeysWithValues: zip(keys, args.dropFirst())))
+  let result = dispatch(operation, Dictionary(uniqueKeysWithValues: zip(keys, values)))
   print(String(decoding: json(result), as: UTF8.self))
   if result["ok"] as? Bool != true { exit(1) }
 }
