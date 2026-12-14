@@ -15,27 +15,10 @@ func dispatch(_ operation: String, _ options: [String: String]) -> ResultMap {
   func execute() throws -> ResultMap {
     if operation == "doctor" {
       let toolchain = try Compatibility.current()
-      let sdk = try run(["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"])
       let available = (try? sim(["list", "devices", "booted"])) != nil
-      // Doctor always reruns the probe, so it also refreshes a stale cached result.
-      let probe = Compatibility.forced ? nil : try toolchain.probe(refresh: true)
-      var result: ResultMap = [
-        "ok": available && (Compatibility.forced || probe?.passed == true) && !disabled(),
-        "xcode": toolchain.xcode, "compiler": toolchain.swift,
-        "testedToolchain": toolchain.tested,
-        "compatibleToolchain": toolchain.compatible,
-        "forcedToolchain": Compatibility.forced,
-        "guidance": toolchain.guidance(probe), "sdk": sdk,
-        "simulatorService": available,
-        "disabled": disabled(),
-      ]
-      if let probe {
-        var entry: ResultMap = ["passed": probe.passed]
-        if let stage = probe.stage { entry["stage"] = stage }
-        if let diagnostics = probe.diagnostics { entry["diagnostics"] = diagnostics }
-        result["capabilityProbe"] = entry
-      }
-      return result
+      return try toolchain.doctor(
+        simulatorService: available, disabled: disabled(),
+        cache: command == "mcp" ? nil : ToolchainProbe.cacheDirectory)
     }
     if operation == "discover" { return try XcodeApp.discover() }
     guard !disabled() || ["stop", "release", "status", "logs"].contains(operation) else {

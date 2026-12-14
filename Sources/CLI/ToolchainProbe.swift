@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Transformer
 
@@ -6,10 +7,10 @@ import Transformer
 /// a tiny sample: generate a patch with the transformer, compile the host with the
 /// hot flags and the patch against it for the iOS Simulator, sign and verify the
 /// patch, then compile, sign and load the same patch into a macOS host process and
-/// check that the replacement runs. The result is cached per toolchain.
+/// check that the replacement runs. Only successful probes are cached.
 struct ToolchainProbe: Codable, Equatable {
   /// Bump when the probe's steps change so older cached results are ignored.
-  static let version = 1
+  static let version = 2
 
   let key: String
   let passed: Bool
@@ -29,22 +30,33 @@ struct ToolchainProbe: Codable, Equatable {
     return digest("probe-v\(version)\n\(build)\n\(swift)")
   }
 
-  /// Return the cached result for this toolchain, or run the probe and cache it.
-  /// `refresh` reruns it even when a cached result exists.
+  /// A nil cache runs an isolated check, even if another checkout has a result.
   static func result(
-    xcode: String, swift: String, refresh: Bool = false, cache: URL = cacheDirectory
+    xcode: String, swift: String, refresh: Bool = false, cache: URL? = cacheDirectory,
+    evaluate: (String) -> Self = execute
   ) throws -> Self {
     let key = key(xcode: xcode, swift: swift)
+    guard let cache else { return evaluate(key) }
+    try privateDir(cache)
     let file = cache.appendingPathComponent(key + ".json")
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
-    if !refresh, let data = try? Data(contentsOf: file),
-      let saved = try? decoder.decode(Self.self, from: data), saved.key == key
+    if !refresh, let attrs = try? fm.attributesOfItem(atPath: file.path),
+      attrs[.type] as? FileAttributeType == .typeRegular,
+      attrs[.ownerAccountID] as? Int == Int(getuid()),
+      (attrs[.posixPermissions] as? Int ?? 0o777) & 0o022 == 0,
+      let data = try? Data(contentsOf: file),
+      let saved = try? decoder.decode(Self.self, from: data), saved.key == key, saved.passed
     {
       return saved
     }
-    let outcome = execute(key: key)
-    try privateDir(cache)
+    // A failed CLI refresh must retire the stale pass, but never persist a
+    // transient failure that would block future sessions in other checkouts.
+    if refresh, unlink(file.path) != 0, errno != ENOENT {
+      throw Problem("Cannot invalidate the previous toolchain check.")
+    }
+    let outcome = evaluate(key)
+    guard outcome.passed else { return outcome }
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -65,19 +77,20 @@ struct ToolchainProbe: Codable, Equatable {
   private static let after = before.replacingOccurrences(of: "{ 1 }", with: "{ 2 }")
   // Spelled in two parts: SwiftPM scans executable targets for the attribute
   // and would otherwise compile this CLI as a library.
-  private static let runner = "import Darwin\n\n@" + """
-    main enum Runner {
-      static func main() {
-        let first = Sample().value
-        guard dlopen(CommandLine.arguments[1], RTLD_NOW) != nil else {
-          print(String(cString: dlerror()))
-          exit(2)
+  private static let runner =
+    "import Darwin\n\n@" + """
+      main enum Runner {
+        static func main() {
+          let first = Sample().value
+          guard dlopen(CommandLine.arguments[1], RTLD_NOW) != nil else {
+            print(String(cString: dlerror()))
+            exit(2)
+          }
+          print("\\(first) \\(Sample().value)")
         }
-        print("\\(first) \\(Sample().value)")
       }
-    }
 
-    """
+      """
 
   struct Failure: Error {
     let stage: String
@@ -109,11 +122,13 @@ struct ToolchainProbe: Codable, Equatable {
       to: work.appendingPathComponent("Runner.swift"), atomically: true, encoding: .utf8)
     let patch: String
     do {
-      patch = try Transformer.patch(before: before, after: after, module: module, filename: filename)
+      patch = try Transformer.patch(
+        before: before, after: after, module: module, filename: filename)
     } catch {
       throw Failure(stage: "transform", message: "\(error)")
     }
-    try patch.write(to: work.appendingPathComponent("Patch.swift"), atomically: true, encoding: .utf8)
+    try patch.write(
+      to: work.appendingPathComponent("Patch.swift"), atomically: true, encoding: .utf8)
 
     #if arch(arm64)
       let arch = "arm64"
@@ -131,7 +146,9 @@ struct ToolchainProbe: Codable, Equatable {
     // 1. The iOS Simulator build a session performs: hot host module, then the patch.
     let simDir = work.appendingPathComponent("simulator")
     try privateDir(simDir)
-    let simSDK = try step("simulator", ["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
+    let simSDK = try step(
+      "simulator", ["/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"],
+      stdoutOnly: true)
     let simTarget = "\(arch)-apple-ios17.0-simulator"
     let simCommon = [
       "-target", simTarget, "-sdk", simSDK,
@@ -157,7 +174,8 @@ struct ToolchainProbe: Codable, Equatable {
     // 2. Load the same patch into a running host on this Mac with the same compiler.
     let hostDir = work.appendingPathComponent("host")
     try privateDir(hostDir)
-    let macSDK = try step("host", ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"])
+    let macSDK = try step(
+      "host", ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], stdoutOnly: true)
     let macCommon = [
       "-sdk", macSDK, "-module-cache-path", hostDir.appendingPathComponent("cache").path,
     ]
@@ -167,7 +185,8 @@ struct ToolchainProbe: Codable, Equatable {
       ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc"] + macCommon + hot + [
         "-parse-as-library", "-module-name", module, "-emit-executable", "-emit-module",
         "-emit-module-path", hostDir.appendingPathComponent(module + ".swiftmodule").path,
-        work.appendingPathComponent(filename).path, work.appendingPathComponent("Runner.swift").path,
+        work.appendingPathComponent(filename).path,
+        work.appendingPathComponent("Runner.swift").path,
         "-o", host.path,
       ])
     let hostPatch = hostDir.appendingPathComponent("Patch.dylib")
@@ -178,7 +197,7 @@ struct ToolchainProbe: Codable, Equatable {
         work.appendingPathComponent("Patch.swift").path, "-o", hostPatch.path,
       ])
     try sign(hostPatch)
-    let output = try step("load", [host.path, hostPatch.path])
+    let output = try step("load", [host.path, hostPatch.path], stdoutOnly: true)
     guard output == "1 2" else {
       throw Failure(
         stage: "load", message: "Expected the patched value \"1 2\", got \"\(output)\".")
@@ -186,14 +205,17 @@ struct ToolchainProbe: Codable, Equatable {
   }
 
   private static func sign(_ library: URL) throws {
-    try step("signing", ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", library.path])
+    try step(
+      "signing", ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", library.path])
     try step("signing", ["/usr/bin/codesign", "--verify", "--strict", library.path])
   }
 
   @discardableResult
-  private static func step(_ stage: String, _ args: [String]) throws -> String {
+  private static func step(_ stage: String, _ args: [String], stdoutOnly: Bool = false) throws
+    -> String
+  {
     do {
-      return try run(args)
+      return try run(args, stdoutOnly: stdoutOnly)
     } catch {
       throw Failure(stage: stage, message: error.localizedDescription)
     }
